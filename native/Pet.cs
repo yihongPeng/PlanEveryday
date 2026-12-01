@@ -32,7 +32,7 @@ internal sealed class PetClicks {
             Reset(); return "toggle-size";
         }
         hasFirst = true; firstPoint = down; firstTick = tick;
-        return "open";
+        return "click";
     }
 }
 
@@ -46,15 +46,15 @@ internal static class PetTests {
         if (PetMath.Clamp(new Point(-2000, 1200), new Size(116,132), work) != new Point(-1920,908)) throw new Exception("Negative monitor boundary");
         if (PetMath.Clamp(new Point(4000, -5), new Size(116,132), new Rectangle(0,0,1920,1040)) != new Point(1804,0)) throw new Exception("Removed monitor recovery");
         PetClicks clicks = new PetClicks(); Point p = new Point(100, 100); Size box = new Size(4, 4);
-        if (clicks.Finish(p, 100, false, 500, box) != "open") throw new Exception("Single click opens immediately");
+        if (clicks.Finish(p, 100, false, 500, box) != "click") throw new Exception("Single click opens immediately");
         if (clicks.Finish(p, 300, false, 500, box) != "toggle-size") throw new Exception("Double click toggles once");
-        if (clicks.Finish(p, 400, false, 500, box) != "open" || clicks.Finish(p, 500, false, 500, box) != "toggle-size") throw new Exception("Four clicks form two pairs");
+        if (clicks.Finish(p, 400, false, 500, box) != "click" || clicks.Finish(p, 500, false, 500, box) != "toggle-size") throw new Exception("Four clicks form two pairs");
         clicks.Finish(p, 600, false, 500, box);
-        if (clicks.Finish(p, 700, true, 500, box) != null || clicks.Finish(p, 800, false, 500, box) != "open") throw new Exception("Drag interrupts the pair");
+        if (clicks.Finish(p, 700, true, 500, box) != null || clicks.Finish(p, 800, false, 500, box) != "click") throw new Exception("Drag interrupts the pair");
         clicks.Reset();
-        if (clicks.Finish(p, 900, false, 500, box) != "open") throw new Exception("Capture loss or right click cancels pair");
-        if (clicks.Finish(p, 1501, false, 500, box) != "open") throw new Exception("Slow clicks do not toggle");
-        if (clicks.Finish(new Point(110, 100), 1600, false, 500, box) != "open") throw new Exception("Distant clicks do not toggle");
+        if (clicks.Finish(p, 900, false, 500, box) != "click") throw new Exception("Capture loss or right click cancels pair");
+        if (clicks.Finish(p, 1501, false, 500, box) != "click") throw new Exception("Slow clicks do not toggle");
+        if (clicks.Finish(new Point(110, 100), 1600, false, 500, box) != "click") throw new Exception("Distant clicks do not toggle");
         clicks.Reset(); clicks.Finish(p, uint.MaxValue - 50, false, 500, box);
         if (clicks.Finish(p, 40, false, 500, box) != "toggle-size") throw new Exception("Tick rollover preserves elapsed time");
         clicks.Reset(); clicks.Finish(p, 100, false, 900, new Size(8,8));
@@ -64,11 +64,11 @@ internal static class PetTests {
 }
 internal static class Program {
     internal static uint ParentProcess;
-    internal static void OpenPlanner(bool toggleSize = false) {
+    internal static void OpenPlanner(string action = "open") {
         // The pet receives the user click; explicitly pass foreground permission
         // to Electron before sending the asynchronous open request.
         if (ParentProcess != 0) Native.AllowSetForegroundWindow(ParentProcess);
-        Send(toggleSize ? "{\"type\":\"toggle-size\"}" : "{\"type\":\"open\"}");
+        Send("{\"type\":\"" + action + "\"}");
     }
     internal static void Send(string json) {
         try { lock (Console.Out) { Console.WriteLine(json); Console.Out.Flush(); } }
@@ -101,6 +101,7 @@ internal sealed class PetForm : Form {
     private Point pressCursor, pressOrigin;
     private uint pressTick;
     private readonly PetClicks clicks = new PetClicks();
+    private readonly System.Windows.Forms.Timer singleClick = new System.Windows.Forms.Timer();
     private int unread, done = -1;
     private bool celebrating;
     private readonly System.Windows.Forms.Timer celebration = new System.Windows.Forms.Timer();
@@ -116,15 +117,19 @@ internal sealed class PetForm : Form {
         ClientSize = new Size(116, 132);
         TopMost = true;
         Text = "芽芽桌宠";
-        AccessibleName = "芽芽桌宠，单击打开计划，双击放大或还原窗口，拖动调整位置";
+        AccessibleName = "芽芽桌宠，单击打开或收起计划，双击放大或还原窗口，拖动调整位置";
         Cursor = Cursors.Hand;
         menu.Font = new Font("Microsoft YaHei UI", 10f);
         menu.Items.Add("打开计划", null, delegate { Program.OpenPlanner(); });
         menu.Items.Add("隐藏桌宠", null, delegate { Hide(); Program.Send("{\"type\":\"hide\"}"); });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出应用（退出后不再提醒）", null, delegate { Program.Send("{\"type\":\"quit\"}"); });
-        hint.SetToolTip(this, "单击打开计划 · 双击放大／还原 · 拖动挪位置 · 右键更多");
+        hint.SetToolTip(this, "单击打开或收起计划 · 双击放大／还原 · 拖动挪位置 · 右键更多");
         celebration.Interval = 1600;
+        singleClick.Tick += delegate {
+            singleClick.Stop(); clicks.Reset();
+            if (Visible && !closing) Program.Send("{\"type\":\"single-click\"}");
+        };
         celebration.Tick += delegate { celebration.Stop(); celebrating = false; RenderPet(); };
         SystemEvents.DisplaySettingsChanged += DisplayChanged;
     }
@@ -204,6 +209,8 @@ internal sealed class PetForm : Form {
     }
     protected override void OnMouseDown(MouseEventArgs e) {
         base.OnMouseDown(e);
+        // The second press can be held past the deadline or turn into a drag.
+        singleClick.Stop();
         if (e.Button != MouseButtons.Left) { clicks.Reset(); return; }
         pressed = true; dragged = false; pressCursor = Cursor.Position; pressOrigin = Location; pressTick = unchecked((uint)Environment.TickCount); Capture = true;
     }
@@ -222,13 +229,23 @@ internal sealed class PetForm : Form {
         string action = clicks.Finish(pressCursor, pressTick, wasDrag, SystemInformation.DoubleClickTime, SystemInformation.DoubleClickSize);
         pressed = false; Capture = false;
         if (wasDrag) Constrain(true);
-        else Program.OpenPlanner(action == "toggle-size");
+        else {
+            Program.OpenPlanner(action);
+            if (action == "click") {
+                singleClick.Interval = SystemInformation.DoubleClickTime;
+                singleClick.Start();
+            }
+        }
+    }
+    protected override void OnVisibleChanged(EventArgs e) {
+        base.OnVisibleChanged(e);
+        if (!Visible && singleClick != null) { singleClick.Stop(); clicks.Reset(); }
     }
     protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if (!Capture && pressed) { pressed = false; clicks.Reset(); } }
     protected override void OnFormClosed(FormClosedEventArgs e) {
         closing = true;
         SystemEvents.DisplaySettingsChanged -= DisplayChanged;
-        celebration.Dispose(); menu.Dispose(); hint.Dispose();
+        singleClick.Dispose(); celebration.Dispose(); menu.Dispose(); hint.Dispose();
         Program.Send("{\"type\":\"closed\"}");
         base.OnFormClosed(e);
     }
@@ -240,7 +257,7 @@ internal sealed class PetForm : Form {
     }
     private void RenderPet() {
         if (!IsHandleCreated || closing) return;
-        hint.SetToolTip(this, (unread > 0 ? "有 " + unread + " 条提醒 · " : "") + "单击打开计划 · 双击放大／还原 · 拖动调整位置 · 右键更多");
+        hint.SetToolTip(this, (unread > 0 ? "有 " + unread + " 条提醒 · " : "") + "单击打开或收起计划 · 双击放大／还原 · 拖动调整位置 · 右键更多");
         using (Bitmap bitmap = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb)) {
             using (Graphics g = Graphics.FromImage(bitmap)) {
                 g.SmoothingMode = SmoothingMode.AntiAlias;

@@ -25,6 +25,7 @@ app.setAppUserModelId(appId);
 let mainWindow, petWindow, tray, store, quitting = false, timer, dragOrigin, notifications = new Set();
 let suspendTimer, boundsTimer, uiSession = null, pendingTaskId = null, wasMaximized = false, mainReady = false;
 let petError = false;
+let petCloseCandidate = null;
 let startup,startupError='',updates;
 const suspendMs = process.env.PLANEVERYDAY_DATA_DIR && process.env.PLANEVERYDAY_SUSPEND_MS ? Math.max(300, Number(process.env.PLANEVERYDAY_SUSPEND_MS)) : 10000;
 const testWithoutFocus = !!process.env.PLANEVERYDAY_DATA_DIR && process.env.PLANEVERYDAY_TEST_NO_FOCUS==='1';
@@ -50,6 +51,7 @@ function visibleBounds(bounds, fallback) {
   return b;
 }
 function showMain(id) {
+  petCloseCandidate=null;
   clearTimeout(suspendTimer);
   if(id)pendingTaskId=id;
   if (!mainWindow || mainWindow.isDestroyed()) { createMain(); return; }
@@ -65,6 +67,18 @@ function acknowledgeReminders(){
  try{store.markRead();broadcast();}catch(error){dialog.showErrorBox('无法保存提醒状态',error.message);}
 }
 function openFromPet(){acknowledgeReminders();showMain();}
+function clickFromPet(){
+  const win=mainWindow;
+  if(mainReady && win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused()){
+    petCloseCandidate=win;
+    acknowledgeReminders();
+  }else openFromPet();
+}
+function finishSinglePetClick(){
+  const win=petCloseCandidate;
+  petCloseCandidate=null;
+  if(win && win===mainWindow && !quitting && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused())win.close();
+}
 function toggleMainSizeFromPet(){
   acknowledgeReminders();
   if(!mainWindow || mainWindow.isDestroyed() || !mainReady){
@@ -128,8 +142,10 @@ function createMain() {
   secureWindow(mainWindow);
   mainWindow.loadFile(ui('index.html'));
   const window = mainWindow;
+  window.on('blur',()=>{if(petCloseCandidate===window)petCloseCandidate=null;});
   mainWindow.once('ready-to-show', () => { if(wasMaximized) window.maximize(); mainReady=true; showMain(); });
   mainWindow.on('close', e => {
+    petCloseCandidate=null;
     if (quitting) return;
     e.preventDefault(); mainWindow.hide();
     if (!store.summary().settings.closeHintSeen) {
@@ -163,7 +179,7 @@ function createPet() {
   const bounds=visibleBounds(settings.petPosition,{x:area.x+area.width-146,y:area.y+area.height-150,width:116,height:132});
   if(process.platform==='win32' && process.env.PLANEVERYDAY_WEB_PET!=='1') {
     petError=false;
-    petWindow=new NativePet({app,screen,bounds,onOpen:()=>openFromPet(),onToggleSize:()=>toggleMainSizeFromPet(),onMove:position=>store.setSettings({petPosition:position}),onHide:()=>{store.setSettings({petVisible:false});updatePet();broadcast();},onQuit:()=>app.quit(),onError:()=>{petError=true;broadcast();}});
+    petWindow=new NativePet({app,screen,bounds,onOpen:openFromPet,onClick:clickFromPet,onSingleClick:finishSinglePetClick,onToggleSize:toggleMainSizeFromPet,onMove:position=>store.setSettings({petPosition:position}),onHide:()=>{store.setSettings({petVisible:false});updatePet();broadcast();},onQuit:()=>app.quit(),onError:()=>{petCloseCandidate=null;petError=true;broadcast();}});
     return;
   }
   petWindow = new BrowserWindow({ ...visibleBounds(settings.petPosition, { x: area.x + area.width - 146, y: area.y + area.height - 150, width: 116, height: 132 }), width: 116, height: 132, transparent: true, frame: false, resizable: false, skipTaskbar: true, hasShadow: false, focusable: false, show: false, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
@@ -283,6 +299,8 @@ ipcMain.handle('planner', async (event, action, data) => {
 ipcMain.on('pet-action', (event, action, data) => {
   if (event.sender !== petWindow?.webContents) return;
   if (action === 'open') openFromPet();
+  if (action === 'click') clickFromPet();
+  if (action === 'singleClick') finishSinglePetClick();
   if (action === 'toggleSize') toggleMainSizeFromPet();
   if (action === 'menu') tray.popUpContextMenu();
   if (action === 'dragStart') dragOrigin = { cursor: screen.getCursorScreenPoint(), bounds: petWindow.getBounds() };
