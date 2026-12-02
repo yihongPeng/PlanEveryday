@@ -7,7 +7,7 @@ fs.mkdirSync(out,{recursive:true});process.env.TEMP=process.env.TMP=path.join(ou
 const data=fs.mkdtempSync(path.join(out,'data-')),store=new Store(path.join(data,'planner.sqlite'));
 const source=Array.from({length:30},(_,i)=>`${i%3?'##':'#'} ${i===4||i===8?'重复标题':`第 ${i+1} 节 · 复习要点`}\n\n${'把一个概念讲清楚，再用例子检验理解。\n\n'.repeat(6)}`).join('\n');
 const note=store.addKnowledge({title:'长期阅读与侧栏目录',content:source,toc:true,tags:['阅读验收']});
-const checks=[],errors=[],external=[];let browser,page,session=null;
+const checks=[],errors=[],external=[];let browser,page,session=null,rejectRating=false;
 async function open(width=1280,height=850){
  const expectedView=session?.view||'today';
  page=await browser.newPage({viewport:{width,height}});page.on('pageerror',e=>errors.push(e.message));
@@ -16,6 +16,10 @@ async function open(width=1280,height=850){
   else if(action==='session:restored')session=null;
   else if(action==='knowledge:add')result=store.addKnowledge(payload);
   else if(action==='knowledge:update')result=store.updateKnowledge(payload.id,payload.patch);
+  else if(action==='knowledge:rate'){
+   if(rejectRating)throw Error('评分未保存');
+   result=store.rateKnowledge(payload.id,payload.rating);
+  }
   else if(action==='openLink')external.push(payload.url);
   else throw Error('Unexpected test action '+action);
   return {ok:true,data:result};
@@ -142,6 +146,34 @@ async function save(){await page.locator('[data-memory-save]').click();await pag
   await page.locator('[data-memory-back]').first().click();await tick();
  }
  checks.push('without an outline, highlighted code and table rows map to their original lines, including initial blank lines');
+ await page.locator('[data-memory-back]').first().click();await setSize(360,480);
+ const filter=page.locator('#memory-rating-filter'),stars=page.locator('.memory-stars');
+ await filter.selectOption('none');assert.equal(await stars.count(),1);
+ await filter.selectOption('all');
+ await page.locator('.memory-filter').filter({hasText:'阅读验收'}).click();
+ await page.locator('#memory-search').fill('长期阅读');
+ const before=store.snapshot().knowledge[0];
+ for(let step=1;step<=10;step++){
+  const star=stars.locator('.memory-star').nth(Math.ceil(step/2)-1);
+  await star.scrollIntoViewIfNeeded();const box=await star.boundingBox();
+  await page.mouse.click(box.x+box.width*(step%2?0.25:0.75),box.y+box.height/2);
+  await page.waitForFunction(value=>document.querySelector('.memory-half:checked')?.value===String(value)&&document.querySelectorAll('.star-mark.full').length===Math.floor(value)&&document.querySelectorAll('.star-mark.half').length===(value%1?1:0),step/2);
+  assert.equal(store.snapshot().knowledge[0].rating,step/2);
+ }
+ assert.deepEqual(store.snapshot().knowledge[0],{...before,rating:5});
+ assert(await page.locator('.memory-entry-open').isVisible());assert.equal(await page.locator('.memory-reading').count(),0);
+ checks.push('all ten half-star mouse targets save directly in the small window without opening the note or changing its update time');
+ await filter.selectOption('high');
+ await stars.locator('input[value="2.5"]').click();await page.waitForFunction(()=>!document.querySelector('.memory-stars'));
+ await filter.selectOption('mid');assert.equal(await stars.count(),1);
+ const selected=stars.locator('input:checked');await selected.focus();await page.keyboard.press('ArrowRight');
+ await page.waitForFunction(()=>document.querySelectorAll('.star-mark.full').length===3);
+ rejectRating=true;await stars.locator('input[value="1"]').click();
+ await page.waitForFunction(()=>document.querySelector('.memory-half:checked')?.value==='3');
+ assert.equal(store.snapshot().knowledge[0].rating,3);rejectRating=false;
+ await page.locator('#memory-search').fill('找不到的内容');assert.equal(await stars.count(),0);
+ await page.locator('[data-memory-clear]').first().click();assert.equal(await filter.inputValue(),'all');assert.equal(await selected.inputValue(),'3');
+ checks.push('combined star, tag and text filters, keyboard half steps, clearing filters and failed-save rollback');
  assert.deepEqual(errors,[]);
  fs.writeFileSync(path.join(out,'report.json'),JSON.stringify({passed:true,mode:'headless Chromium + real local UI and isolated Store; no native desktop interaction',data,checks},null,2));console.log('PASS '+checks.join('\nPASS '));
  }finally{await browser?.close();store.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

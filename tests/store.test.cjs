@@ -5,6 +5,23 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {Store,today,validateBackup}=require('../src/store.cjs');
 function setup(t){const dir=testDirectory('planner-test-');const file=path.join(dir,'test.db');let s=new Store(file);t.after(()=>{s.close();fs.rmSync(dir,{recursive:true,force:true});});return {get s(){return s},reopen(){s.close();s=new Store(file);return s}};}
+test('half-star ratings survive reopening and backup without changing note order or Markdown',t=>{
+ const x=setup(t),note=x.s.addKnowledge({title:'例题',content:'# 解法',toc:true});
+ assert.equal(note.rating,undefined);
+ for(let step=1;step<=10;step++)assert.equal(x.s.rateKnowledge(note.id,step/2),step/2);
+ x.s.rateKnowledge(note.id,2.5);
+ assert.deepEqual(x.reopen().snapshot().knowledge,[{...note,rating:2.5}]);
+ const backup=x.s.exportBackup();x.s.deleteKnowledge(note.id);x.s.restoreBackup(backup);
+ assert.deepEqual(x.s.snapshot().knowledge,[{...note,rating:2.5}]);
+ for(const invalid of [0,-1,5.5,1.25,'2',null,NaN]){
+  assert.throws(()=>x.s.rateKnowledge(note.id,invalid));
+  const bad=structuredClone(backup);bad.knowledge[0].rating=invalid;assert.throws(()=>x.s.restoreBackup(bad));
+ }
+ x.s.db.exec('PRAGMA query_only=ON');assert.throws(()=>x.s.rateKnowledge(note.id,4));
+ assert.equal(x.reopen().snapshot().knowledge[0].rating,2.5);
+ delete backup.knowledge[0].rating;x.s.restoreBackup(backup);
+ assert.deepEqual(x.s.snapshot().knowledge,[note]);
+});
 test('persists validated tasks and returns independent snapshots',t=>{const x=setup(t);const a=x.s.addTask({title:'  读书  ',plannedDate:today()});assert.equal(a.title,'读书');x.s.snapshot().tasks[0].title='wrong';assert.equal(x.reopen().snapshot().tasks[0].title,'读书');for(const patch of [{title:' '},{title:'a'.repeat(201)},{notes:'a'.repeat(10001)},{plannedDate:'2026-02-30'},{priority:'bad'},{reminderAt:'2000-01-01T00:00:00.000Z'}])assert.throws(()=>x.s.updateTask(a.id,patch));assert.equal(x.s.snapshot().tasks[0].title,'读书');});
 test('focus replacement and batch schedule undo preserve reminder time',t=>{const {s}=setup(t);const tasks=Array.from({length:4},(_,i)=>s.addTask({title:`任务${i}`,plannedDate:today(),reminderAt:new Date(Date.now()+600000).toISOString()}));tasks.slice(0,3).forEach(a=>s.toggleFocus(a.id));assert.throws(()=>s.toggleFocus(tasks[3].id),/3/);s.toggleFocus(tasks[3].id,tasks[0].id);const before=s.snapshot().tasks;const undo=s.scheduleTasks(tasks.map(a=>a.id),'2030-03-04');assert.ok(s.snapshot().tasks.every(a=>a.focusDate===null));s.undoSchedule(undo);assert.deepEqual(s.snapshot().tasks.map(a=>[a.plannedDate,a.focusDate,a.reminderAt]),before.map(a=>[a.plannedDate,a.focusDate,a.reminderAt]));assert.throws(()=>s.scheduleTasks([tasks[0].id,'missing'],null));assert.equal(s.snapshot().tasks[0].plannedDate,today());});
 test('reminders survive restart without duplicates and completion cancels pending delivery',t=>{const x=setup(t);const time=Date.now()+60000;const a=x.s.addTask({title:'提醒',reminderAt:new Date(time).toISOString()});assert.equal(x.s.pollReminders(time-1).length,0);assert.equal(x.s.pollReminders(time).length,1);assert.equal(x.reopen().pollReminders(time+1).length,0);x.s.updateTask(a.id,{status:'done'});x.s.updateTask(a.id,{status:'todo'});assert.equal(x.s.pollReminders(time+2).length,0);const b=x.s.addTask({title:'取消',reminderAt:new Date(time).toISOString()});x.s.updateTask(b.id,{status:'done'});x.s.updateTask(b.id,{status:'todo'});assert.equal(x.s.pollReminders(time+3).length,0);x.s.markRead();assert.ok(x.s.snapshot().events.every(e=>e.readAt));x.s.deleteTask(a.id);assert.equal(x.s.snapshot().events.length,0);});

@@ -232,6 +232,7 @@ const actions = {
   'task:ack':id=>{if(pendingTaskId===id)pendingTaskId=null;},
   'notification:test':()=>{if(store.summary().settings.doNotDisturb)throw Error('当前开启免打扰，请关闭后再测试系统通知。');notificationStatus='已请求系统通知，等待结果';notify('芽芽计划 · 测试提醒','看到这条通知，说明系统提醒通道已工作。点击可以返回计划。');return true;},
   'session:restored': () => {uiSession=null;const file=path.join(app.getPath('userData'),'update-session.json');if(fs.existsSync(file))fs.unlinkSync(file);},
+  'knowledge:rate': ({id,rating}) => store.rateKnowledge(id,rating),
   'knowledge:add': data => {media.checkBudget([...store.snapshot().knowledge,{content:typeof data?.content==='string'?data.content:''}]);return store.addKnowledge(data);},
   'image:add': ({bytes}) => {if(!(bytes instanceof Uint8Array)||bytes.byteLength>MAX_IMAGE)throw Error('图片无效，单张最多 10 MB');return importImage(Buffer.from(bytes));},
   'image:choose': async () => {const result=await dialog.showOpenDialog(mainWindow,{title:'插入图片',defaultPath:app.getPath('userData'),filters:[{name:'图片',extensions:['png','jpg','jpeg','webp','gif','bmp']}],properties:['openFile','multiSelections']});if(result.canceled)return [];if(result.filePaths.length>12)throw Error('一次最多插入 12 张图片');const bytes=result.filePaths.map(file=>{if(fs.statSync(file).size>MAX_IMAGE)throw Error('单张图片不能超过 10 MB');return fs.readFileSync(file);});const images=bytes.map(b=>decodeImage(b).toPNG());return images.map(b=>media.add(b));},

@@ -36,12 +36,14 @@ function normalizeTags(tags){
  for(const value of tags){ensure(typeof value==='string','标签必须是文字');const tag=value.trim();if(!tag)continue;ensure([...tag].length<=24&&!/[\r\n,，]/.test(tag),'每个标签最多 24 字，不能包含逗号或换行');const key=tag.toLocaleLowerCase();if(!seen.has(key)){seen.add(key);result.push(tag);}}
  ensure(result.length<=12,'每篇最多添加 12 个标签');return result;
 }
+function validRating(value){return typeof value==='number'&&value>=0.5&&value<=5&&Number.isInteger(value*2);}
 function knowledgeValid(k){
  ensure(k&&typeof k==='object'&&!Array.isArray(k)&&uuid(k.id),'记背条目格式不正确');
  ensure(typeof k.title==='string'&&k.title.trim().length>0&&[...k.title].length<=200,'记背标题需要 1–200 个字符');
  ensure(typeof k.content==='string'&&[...k.content].length<=50000,'记背正文不能超过 50,000 个字符');
  ensure(typeof k.pinned==='boolean','置顶状态不正确');
  ensure(!Object.hasOwn(k,'toc')||typeof k.toc==='boolean','目录开关格式不正确');
+ ensure(!Object.hasOwn(k,'rating')||validRating(k.rating),'熟练度需为 0.5 至 5 星，以半星为单位');
  ensure(JSON.stringify(normalizeTags(k.tags))===JSON.stringify(k.tags),'标签格式不正确或重复');
  ensure(instant(k.createdAt)&&instant(k.updatedAt),'记背时间格式不正确');
 }
@@ -104,6 +106,15 @@ class Store{
  }
  addKnowledge(input){return this.mutate(s=>{ensure(input&&typeof input==='object','记背内容格式不正确');const now=new Date().toISOString();const k={id:randomUUID(),title:typeof input.title==='string'?input.title.trim():input.title,content:input.content===undefined?'':input.content,pinned:input.pinned===undefined?false:input.pinned,toc:input.toc===undefined?false:input.toc,tags:normalizeTags(input.tags===undefined?[]:input.tags),createdAt:now,updatedAt:now};knowledgeValid(k);s.knowledge.push(k);return k;});}
  updateKnowledge(id,patch){return this.mutate(s=>{const k=s.knowledge.find(k=>k.id===id);ensure(k,'记背条目不存在，请刷新列表');ensure(patch&&typeof patch==='object'&&!Array.isArray(patch),'记背修改格式不正确');for(const key of Object.keys(patch)){ensure(['title','content','pinned','tags','toc'].includes(key),'不支持修改此记背字段');k[key]=key==='tags'?normalizeTags(patch[key]):key==='title'&&typeof patch[key]==='string'?patch[key].trim():patch[key];}k.updatedAt=new Date().toISOString();return k;});}
+ rateKnowledge(id,rating){
+  return this.mutate(s=>{
+   const note=s.knowledge.find(k=>k.id===id);
+   ensure(note,'记背条目不存在，请刷新列表');
+   ensure(validRating(rating),'熟练度需为 0.5 至 5 星，以半星为单位');
+   note.rating=rating;
+   return rating;
+  });
+ }
  deleteKnowledge(id){return this.mutate(s=>{ensure(s.knowledge.some(k=>k.id===id),'记背条目不存在，请刷新列表');s.knowledge=s.knowledge.filter(k=>k.id!==id);});}
  get(state,id){const t=state.tasks.find(t=>t.id===id);ensure(t,'任务不存在，请刷新列表');return t;}
  addTask(input){return this.mutate(s=>{ensure(input&&typeof input==='object'&&!Array.isArray(input),'任务内容格式不正确');const now=new Date().toISOString();const t={id:randomUUID(),title:typeof input.title==='string'?input.title.trim():input.title,notes:input.notes??'',plannedDate:input.plannedDate??null,plannedEndDate:input.plannedEndDate===undefined?(input.plannedDate??null):input.plannedEndDate,priority:input.priority??'normal',status:'todo',focusDate:null,projectId:null,stageId:null,createdAt:now,updatedAt:now,completedAt:null,reminderAt:null,reminderRevision:0,remindedRevision:0};association(s,t,input);if(input.reminderAt!==undefined&&input.reminderAt!==null)this.reminder(t,input.reminderAt);taskValid(t);s.tasks.push(t);return t;});}

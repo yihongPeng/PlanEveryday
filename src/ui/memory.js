@@ -2,7 +2,7 @@
 (() => {
  'use strict';
  const storageKey='planner.memory.view.v1';
- const empty=()=>({mode:'list',id:null,query:'',tag:null,drafts:{},tocCollapsed:{},readScroll:{}});
+ const empty=()=>({mode:'list',id:null,query:'',tag:null,ratingFilter:'all',drafts:{},tocCollapsed:{},readScroll:{}});
  let model=empty(),context,busy=false,disposeReading=()=>{};
  function dispose(){disposeReading();disposeReading=()=>{};}
  function restore(){try{const saved=JSON.parse(sessionStorage.getItem(storageKey)||'null');if(saved&&typeof saved==='object')model={...empty(),...saved,drafts:saved.drafts||{}};}catch{}}
@@ -15,6 +15,23 @@
  function parseTags(value){const seen=new Set();return String(value||'').split(/[,，\n]/).map(x=>x.trim()).filter(x=>{if(!x||seen.has(key(x)))return false;seen.add(key(x));return true;});}
  function catalog(){const map=new Map();for(const k of entries())for(const tag of k.tags||[]){const id=key(tag),item=map.get(id)||{label:tag,count:0};item.count++;map.set(id,item);}return [...map.values()].sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label,'zh-CN'));}
  function chips(tags,clickable=true){return (tags||[]).map(tag=>clickable?`<button type="button" class="memory-tag" data-memory-tag="${esc(tag)}">${esc(tag)}</button>`:`<span class="memory-tag">${esc(tag)}</span>`).join('');}
+ const ratingRanges=[
+  {key:'all',label:'全部星级',min:0,max:5},
+  {key:'low',label:'0.5–2 星',min:0.5,max:2},
+  {key:'mid',label:'2.5–3.5 星',min:2.5,max:3.5},
+  {key:'high',label:'4–5 星',min:4,max:5},
+  {key:'none',label:'未自评',min:0,max:0}
+ ];
+ function ratingStars(note){
+  const steps=(note.rating||0)*2,stars=[];
+  for(let star=1;star<=5;star++){
+   const right=star*2,left=right-1;
+   const inputs=[left,right].map(step=>`<input class="memory-half" type="radio" name="rating-${note.id}" id="memory-rating-${note.id}-${step}" data-rate="${note.id}" value="${step/2}" aria-label="${step/2} 星" ${steps===step?'checked':''}>`).join('');
+   const fill=steps>=right?'full':steps===left?'half':'empty';
+   stars.push(`<span class="memory-star"><span class="star-mark ${fill}" aria-hidden="true">★</span>${inputs}</span>`);
+  }
+  return `<div class="memory-stars" role="radiogroup" aria-label="${esc(note.title)}的熟练度">${stars.join('')}</div>`;
+ }
  function outline(headings){
   const levels=[];
   const links=headings.map((h,index)=>{
@@ -45,12 +62,26 @@
   const focusKey=container.contains(active)?active.id:null,position=focusKey&&typeof active.selectionStart==='number'?[active.selectionStart,active.selectionEnd]:null,inputScroll=focusKey?active.scrollTop:0;
   if(model.mode==='list'){
    const query=(model.query||'').trim().toLocaleLowerCase();
-   const list=entries().filter(k=>model.tag===null||(model.tag===''?!(k.tags||[]).length:(k.tags||[]).some(t=>key(t)===key(model.tag)))).filter(k=>(k.title+'\n'+k.content+'\n'+(k.tags||[]).join(' ')).toLocaleLowerCase().includes(query)).sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id));
+   const range=ratingRanges.find(item=>item.key===model.ratingFilter)||ratingRanges[0];
+   const list=entries().filter(k=>(k.rating??0)>=range.min&&(k.rating??0)<=range.max).filter(k=>model.tag===null||(model.tag===''?!(k.tags||[]).length:(k.tags||[]).some(t=>key(t)===key(model.tag)))).filter(k=>(k.title+'\n'+k.content+'\n'+(k.tags||[]).join(' ')).toLocaleLowerCase().includes(query)).sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id));
    const filters=[{label:'全部',count:entries().length,value:null},{label:'未分类',count:entries().filter(k=>!(k.tags||[]).length).length,value:''},...tags.map(t=>({...t,value:t.label}))];
    if(model.tag&&!tags.some(t=>key(t.label)===key(model.tag)))filters.push({label:model.tag,count:0,value:model.tag});
-   const filtered=!!query||model.tag!==null;
-   container.innerHTML=`<section class="memory-toolbar"><div><p class="memory-count"><b>${entries().length}</b> 篇笔记 <span>／ ${tags.length} 个标签</span></p></div><button class="primary" data-memory-new>＋ 新建记背</button></section><label class="memory-search-label" for="memory-search">搜索知识点</label><input id="memory-search" class="memory-search" type="search" placeholder="搜索标题、正文或标签…" value="${esc(model.query)}"><div class="memory-filter-bar" role="group" aria-label="按标签筛选">${filters.map((t,i)=>`<button class="memory-filter ${model.tag===t.value||(model.tag&&t.value&&key(model.tag)===key(t.value))?'selected':''}" aria-pressed="${model.tag===t.value||(!!model.tag&&!!t.value&&key(model.tag)===key(t.value))}" data-memory-filter="${i}">${esc(t.label)} <span>${t.count}</span></button>`).join('')}</div><div class="memory-results"><span>${model.tag===null?'全部笔记':model.tag===''?'尚未添加标签':esc(model.tag)} · ${list.length} 篇</span>${filtered?'<button data-memory-clear>清除筛选</button>':'<span>置顶优先 · 最近更新</span>'}</div><div class="memory-list">${list.length?list.map(k=>`<article class="memory-entry"><button class="memory-entry-open" data-memory-open="${k.id}"><span class="memory-entry-copy"><strong>${k.pinned?'<span class="memory-pin">置顶</span>':''}${esc(k.title)}</strong><span class="memory-excerpt">${esc(excerpt(k.content))}</span></span><span class="memory-arrow" aria-hidden="true">↗</span></button><div class="memory-entry-bottom"><div class="memory-tags">${(k.tags||[]).length?chips(k.tags):'<span class="memory-untagged">未分类</span>'}</div><time>${new Date(k.updatedAt).toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'})} 更新</time></div></article>`).join(''):`<div class="memory-empty"><h2>${filtered?'这里还没有匹配的笔记':'还没有记背笔记'}</h2><p>${filtered?'试试其他关键词，或清除筛选查看全部。':'新建笔记，可添加标签分类。'}</p><button ${filtered?'data-memory-clear':'data-memory-new'}>${filtered?'查看全部笔记':'写下第一篇'}</button></div>`}</div>`;
+   const filtered=!!query||model.tag!==null||range.key!=='all';
+   container.innerHTML=`<section class="memory-toolbar"><div><p class="memory-count"><b>${entries().length}</b> 篇笔记 <span>／ ${tags.length} 个标签</span></p></div><button class="primary" data-memory-new>＋ 新建记背</button></section><label class="memory-search-label" for="memory-search">搜索知识点</label><input id="memory-search" class="memory-search" type="search" placeholder="搜索标题、正文或标签…" value="${esc(model.query)}"><div class="memory-filters"><div class="memory-filter-bar" role="group" aria-label="按标签筛选">${filters.map((t,i)=>`<button class="memory-filter ${model.tag===t.value||(model.tag&&t.value&&key(model.tag)===key(t.value))?'selected':''}" aria-pressed="${model.tag===t.value||(!!model.tag&&!!t.value&&key(model.tag)===key(t.value))}" data-memory-filter="${i}">${esc(t.label)} <span>${t.count}</span></button>`).join('')}</div><select id="memory-rating-filter" aria-label="按熟练度筛选">${ratingRanges.map(item=>`<option value="${item.key}" ${item===range?'selected':''}>${item.label}</option>`).join('')}</select></div><div class="memory-results"><span>${model.tag===null?'全部笔记':model.tag===''?'尚未添加标签':esc(model.tag)} · ${list.length} 篇</span>${filtered?'<button data-memory-clear>清除筛选</button>':'<span>置顶优先 · 最近更新</span>'}</div><div class="memory-list">${list.length?list.map(k=>`<article class="memory-entry"><button class="memory-entry-open" data-memory-open="${k.id}"><span class="memory-entry-copy"><strong>${k.pinned?'<span class="memory-pin">置顶</span>':''}${esc(k.title)}</strong><span class="memory-excerpt">${esc(excerpt(k.content))}</span></span><span class="memory-arrow" aria-hidden="true">↗</span></button><div class="memory-entry-bottom"><div class="memory-tags">${(k.tags||[]).length?chips(k.tags):'<span class="memory-untagged">未分类</span>'}<time>${new Date(k.updatedAt).toLocaleDateString('zh-CN',{month:'numeric',day:'numeric'})} 更新</time></div>${ratingStars(k)}</div></article>`).join(''):`<div class="memory-empty"><h2>${filtered?'这里还没有匹配的笔记':'还没有记背笔记'}</h2><p>${filtered?'试试其他关键词，或清除筛选查看全部。':'新建笔记，可添加标签分类。'}</p><button ${filtered?'data-memory-clear':'data-memory-new'}>${filtered?'查看全部笔记':'写下第一篇'}</button></div>`}</div>`;
    container.querySelectorAll('[data-memory-filter]').forEach(b=>b.onclick=()=>filterTag(filters[Number(b.dataset.memoryFilter)].value));
+   const ratingFilter=container.querySelector('#memory-rating-filter');
+   ratingFilter.onchange=()=>{model.ratingFilter=ratingFilter.value;navigate('list',null);};
+   container.onchange=async event=>{
+    const input=event.target;
+    if(!input.matches('.memory-half'))return;
+    try{
+     await context.api('knowledge:rate',{id:input.dataset.rate,rating:Number(input.value)});
+     await context.refresh();
+    }catch(error){
+     if(container.isConnected&&model.mode==='list')draw();
+     context.toast(error.message);
+    }
+   };
   }else if(model.mode==='read'){
    const doc=window.MemoryMarkdown.renderDocument(k.content,{sourceMap:true});
    container.innerHTML=`<div class="memory-actions"><button data-memory-back>← 标题列表</button><div>${k.toc?'<button data-memory-toc-toggle aria-controls="memory-toc" aria-expanded="false">目录</button>':''}<button data-memory-pin>${k.pinned?'取消置顶':'置顶'}</button><button data-memory-edit>编辑</button><button class="memory-delete" data-memory-delete>删除</button></div></div><div class="memory-reading-layout"><div class="memory-reading-scroll" tabindex="0" role="region" aria-label="记背正文"><article class="memory-reading"><header class="memory-reading-header">${k.pinned?'<span class="memory-pin">置顶</span>':''}<h2 tabindex="-1" id="memory-reading-title">${esc(k.title)}</h2><div class="memory-tags">${(k.tags||[]).length?chips(k.tags):'<span class="memory-untagged">未分类 · 编辑时添加标签</span>'}</div><p class="memory-reading-meta">${new Date(k.updatedAt).toLocaleString('zh-CN')} 更新</p></header><div class="memory-body">${k.content?doc.html:'<span class="memory-muted">还没有正文，点击「编辑」补充内容。</span>'}</div></article></div>${k.toc?outline(doc.headings):''}</div>`;
@@ -73,7 +104,7 @@
   container.querySelectorAll('[data-memory-tag]').forEach(b=>b.onclick=()=>filterTag(b.dataset.memoryTag));
   container.querySelectorAll('[data-memory-suggest]').forEach(b=>b.onclick=()=>{draft().tags=parseTags(draft().tags+'，'+b.dataset.memorySuggest).join('，');persist();const input=container.querySelector('#memory-tags');input.value=draft().tags;input.focus();});
   const search=container.querySelector('#memory-search');if(search)search.oninput=()=>{model.query=search.value;persist();draw();};
-  container.querySelectorAll('[data-memory-clear]').forEach(b=>b.onclick=()=>{model.query='';model.tag=null;persist();draw();container.querySelector('#memory-search')?.focus();});
+  container.querySelectorAll('[data-memory-clear]').forEach(b=>b.onclick=()=>{model.query='';model.tag=null;model.ratingFilter='all';persist();draw();container.querySelector('#memory-search')?.focus();});
   const edit=container.querySelector('[data-memory-edit]');if(edit)edit.onclick=()=>{
    const source=k.content.replace(/\r\n?/g,'\n');
    const offset=window.MemoryOutline.readingOffset(container,source);
@@ -105,7 +136,7 @@
    editor.ondragleave=()=>editor.classList.remove('image-drop');
    editor.ondrop=e=>{e.preventDefault();editor.classList.remove('image-drop');const items=[...e.dataTransfer.files];if(items.length)files(items);};
   }
-  if(focusKey){const target=container.querySelector('#'+focusKey);target?.focus({preventScroll:true});if(position&&target?.setSelectionRange)target.setSelectionRange(...position);if(target)target.scrollTop=inputScroll;}
+  if(focusKey){const target=container.querySelector('#'+focusKey)||(focusKey.startsWith('memory-rating-')?container.querySelector('#memory-rating-filter'):null);target?.focus({preventScroll:true});if(position&&target?.setSelectionRange)target.setSelectionRange(...position);if(target)target.scrollTop=inputScroll;}
   if(scroller)scroller.scrollTop=scrollTop;
  }
  window.MemoryView={dispose,resetAfterRestore(){dispose();model=empty();persist();},restoreSession:restore,render(options){context=options;draw();},focusNew(){navigate('edit',null);context.container.querySelector('#memory-title')?.focus();},focusSearch(){navigate('list');context.container.querySelector('#memory-search')?.focus();}};

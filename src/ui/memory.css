@@ -46,6 +46,20 @@ body[data-page="memory"] .sidebar-note{display:none}body[data-page="memory"] .si
 @media(max-width:759px) and (max-height:600px){body[data-page="memory"] .workspace{padding-top:12px}body[data-page="memory"] .page-top h1{font-size:21px;margin-bottom:10px}body[data-page="memory"] #subtitle{display:none}.memory-toolbar{margin-bottom:9px}.memory-toolbar .memory-eyebrow{display:none}.memory-count{margin:0}.memory-count b{font-size:21px}.memory-search{padding:9px 12px;margin-bottom:9px}.memory-filter-bar{padding-bottom:6px}.memory-view .memory-filter{min-height:30px;padding:4px 10px}.memory-results{min-height:26px;margin:0 0 6px}.memory-view .memory-entry{padding:13px}.memory-entry .memory-excerpt{-webkit-line-clamp:1}.memory-entry-bottom{margin-top:8px}.memory-actions{margin-bottom:10px;padding-top:0}.memory-reading{padding:18px 15px}}
 
 /* Local attachments and quiet, offline code highlighting. */
+.memory-filters{display:flex;align-items:flex-start;gap:12px}
+.memory-filters .memory-filter-bar{flex:1;min-width:0}
+.memory-filters #memory-rating-filter{flex:none;width:auto;max-width:42%;min-height:32px;padding:3px 6px;border:1px solid #dbe1d6;border-radius:6px;background:#fffefa;color:#495a4d;font:inherit;font-size:12px;cursor:pointer}
+.memory-stars{display:inline-flex;flex:none;align-items:center}
+.memory-star{position:relative;display:grid;place-items:center;width:21px;height:32px}
+.memory-star .star-mark{font:15px/1 "Segoe UI Symbol",sans-serif;color:#d6dcd2;pointer-events:none}
+.memory-star .star-mark.full{color:#73846e}
+.memory-star .star-mark.half{background:linear-gradient(to right,#73846e 50%,#d6dcd2 50%);background-clip:text;color:transparent}
+.memory-star input.memory-half{position:absolute;top:0;bottom:0;width:50%;height:100%;min-height:0;margin:0;padding:0;opacity:0;cursor:pointer}
+.memory-star input:first-of-type{left:0}
+.memory-star input:last-of-type{right:0}
+.memory-star:has(input:focus-visible){outline:1px solid #356247;outline-offset:0;border-radius:3px}
+@media(pointer:coarse){.memory-star{width:27px;height:44px}}
+.memory-entry-bottom time{max-width:100%}
 .memory-image-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:8px 0}
 .memory-image-tools span{font-size:12px;color:#59665d}
 .memory-image{display:block;max-width:100%;height:auto;border-radius:8px;margin:18px auto;background:#f2f3ef}
