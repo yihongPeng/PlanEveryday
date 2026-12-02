@@ -16,14 +16,13 @@
  function catalog(){const map=new Map();for(const k of entries())for(const tag of k.tags||[]){const id=key(tag),item=map.get(id)||{label:tag,count:0};item.count++;map.set(id,item);}return [...map.values()].sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label,'zh-CN'));}
  function chips(tags,clickable=true){return (tags||[]).map(tag=>clickable?`<button type="button" class="memory-tag" data-memory-tag="${esc(tag)}">${esc(tag)}</button>`:`<span class="memory-tag">${esc(tag)}</span>`).join('');}
  const ratingRanges=[
-  {key:'all',label:'全部星级',min:0,max:5},
+  {key:'all',label:'全部星级',min:0.5,max:5},
   {key:'low',label:'0.5–2 星',min:0.5,max:2},
   {key:'mid',label:'2.5–3.5 星',min:2.5,max:3.5},
-  {key:'high',label:'4–5 星',min:4,max:5},
-  {key:'none',label:'未自评',min:0,max:0}
+  {key:'high',label:'4–5 星',min:4,max:5}
  ];
  function ratingStars(note){
-  const steps=(note.rating||0)*2,stars=[];
+  const steps=note.rating*2,stars=[];
   for(let star=1;star<=5;star++){
    const right=star*2,left=right-1;
    const inputs=[left,right].map(step=>`<input class="memory-half" type="radio" name="rating-${note.id}" id="memory-rating-${note.id}-${step}" data-rate="${note.id}" value="${step/2}" aria-label="${step/2} 星" ${steps===step?'checked':''}>`).join('');
@@ -63,7 +62,7 @@
   if(model.mode==='list'){
    const query=(model.query||'').trim().toLocaleLowerCase();
    const range=ratingRanges.find(item=>item.key===model.ratingFilter)||ratingRanges[0];
-   const list=entries().filter(k=>(k.rating??0)>=range.min&&(k.rating??0)<=range.max).filter(k=>model.tag===null||(model.tag===''?!(k.tags||[]).length:(k.tags||[]).some(t=>key(t)===key(model.tag)))).filter(k=>(k.title+'\n'+k.content+'\n'+(k.tags||[]).join(' ')).toLocaleLowerCase().includes(query)).sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id));
+   const list=entries().filter(k=>k.rating>=range.min&&k.rating<=range.max).filter(k=>model.tag===null||(model.tag===''?!(k.tags||[]).length:(k.tags||[]).some(t=>key(t)===key(model.tag)))).filter(k=>(k.title+'\n'+k.content+'\n'+(k.tags||[]).join(' ')).toLocaleLowerCase().includes(query)).sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id));
    const filters=[{label:'全部',count:entries().length,value:null},{label:'未分类',count:entries().filter(k=>!(k.tags||[]).length).length,value:''},...tags.map(t=>({...t,value:t.label}))];
    if(model.tag&&!tags.some(t=>key(t.label)===key(model.tag)))filters.push({label:model.tag,count:0,value:model.tag});
    const filtered=!!query||model.tag!==null||range.key!=='all';

@@ -7,7 +7,7 @@ const {Store,today,validateBackup}=require('../src/store.cjs');
 function setup(t){const dir=testDirectory('planner-test-');const file=path.join(dir,'test.db');let s=new Store(file);t.after(()=>{s.close();fs.rmSync(dir,{recursive:true,force:true});});return {get s(){return s},reopen(){s.close();s=new Store(file);return s}};}
 test('half-star ratings survive reopening and backup without changing note order or Markdown',t=>{
  const x=setup(t),note=x.s.addKnowledge({title:'例题',content:'# 解法',toc:true});
- assert.equal(note.rating,undefined);
+ assert.equal(note.rating,2.5);
  for(let step=1;step<=10;step++)assert.equal(x.s.rateKnowledge(note.id,step/2),step/2);
  x.s.rateKnowledge(note.id,2.5);
  assert.deepEqual(x.reopen().snapshot().knowledge,[{...note,rating:2.5}]);
@@ -21,6 +21,20 @@ test('half-star ratings survive reopening and backup without changing note order
  assert.equal(x.reopen().snapshot().knowledge[0].rating,2.5);
  delete backup.knowledge[0].rating;x.s.restoreBackup(backup);
  assert.deepEqual(x.s.snapshot().knowledge,[note]);
+});
+test('opening an older library and restoring its backup give only unrated notes the default score',t=>{
+ const x=setup(t),unrated=x.s.addKnowledge({title:'旧笔记',tags:['学习'],toc:true}),rated=x.s.addKnowledge({title:'已评分',pinned:true});
+ x.s.rateKnowledge(rated.id,0.5);
+ const expected=[{...unrated,rating:2.5},{...rated,rating:0.5}],backup=x.s.exportBackup();
+ delete backup.knowledge[0].rating;
+ const raw=JSON.parse(x.s.db.prepare('SELECT data FROM planner_state WHERE id=1').get().data);
+ delete raw.knowledge[0].rating;
+ x.s.db.prepare('UPDATE planner_state SET data=? WHERE id=1').run(JSON.stringify(raw));
+ assert.deepEqual(x.reopen().snapshot().knowledge,expected);
+ assert.deepEqual(x.reopen().exportBackup().knowledge,expected);
+ x.s.rateKnowledge(unrated.id,5);
+ x.s.restoreBackup(backup);
+ assert.deepEqual(x.reopen().snapshot().knowledge,expected);
 });
 test('persists validated tasks and returns independent snapshots',t=>{const x=setup(t);const a=x.s.addTask({title:'  读书  ',plannedDate:today()});assert.equal(a.title,'读书');x.s.snapshot().tasks[0].title='wrong';assert.equal(x.reopen().snapshot().tasks[0].title,'读书');for(const patch of [{title:' '},{title:'a'.repeat(201)},{notes:'a'.repeat(10001)},{plannedDate:'2026-02-30'},{priority:'bad'},{reminderAt:'2000-01-01T00:00:00.000Z'}])assert.throws(()=>x.s.updateTask(a.id,patch));assert.equal(x.s.snapshot().tasks[0].title,'读书');});
 test('focus replacement and batch schedule undo preserve reminder time',t=>{const {s}=setup(t);const tasks=Array.from({length:4},(_,i)=>s.addTask({title:`任务${i}`,plannedDate:today(),reminderAt:new Date(Date.now()+600000).toISOString()}));tasks.slice(0,3).forEach(a=>s.toggleFocus(a.id));assert.throws(()=>s.toggleFocus(tasks[3].id),/3/);s.toggleFocus(tasks[3].id,tasks[0].id);const before=s.snapshot().tasks;const undo=s.scheduleTasks(tasks.map(a=>a.id),'2030-03-04');assert.ok(s.snapshot().tasks.every(a=>a.focusDate===null));s.undoSchedule(undo);assert.deepEqual(s.snapshot().tasks.map(a=>[a.plannedDate,a.focusDate,a.reminderAt]),before.map(a=>[a.plannedDate,a.focusDate,a.reminderAt]));assert.throws(()=>s.scheduleTasks([tasks[0].id,'missing'],null));assert.equal(s.snapshot().tasks[0].plannedDate,today());});

@@ -148,7 +148,12 @@ async function save(){await page.locator('[data-memory-save]').click();await pag
  checks.push('without an outline, highlighted code and table rows map to their original lines, including initial blank lines');
  await page.locator('[data-memory-back]').first().click();await setSize(360,480);
  const filter=page.locator('#memory-rating-filter'),stars=page.locator('.memory-stars');
- await filter.selectOption('none');assert.equal(await stars.count(),1);
+ assert.equal(await stars.locator('input:checked').inputValue(),'2.5');
+ assert.equal(await stars.locator('.star-mark.full').count(),2);
+ assert.equal(await stars.locator('.star-mark.half').count(),1);
+ await filter.selectOption('low');assert.equal(await stars.count(),0);
+ await filter.selectOption('mid');assert.equal(await stars.count(),1);
+ checks.push('default score fills two and a half stars and appears in the matching review filter');
  await filter.selectOption('all');
  await page.locator('.memory-filter').filter({hasText:'阅读验收'}).click();
  await page.locator('#memory-search').fill('长期阅读');

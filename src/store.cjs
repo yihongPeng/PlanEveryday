@@ -36,6 +36,13 @@ function normalizeTags(tags){
  for(const value of tags){ensure(typeof value==='string','标签必须是文字');const tag=value.trim();if(!tag)continue;ensure([...tag].length<=24&&!/[\r\n,，]/.test(tag),'每个标签最多 24 字，不能包含逗号或换行');const key=tag.toLocaleLowerCase();if(!seen.has(key)){seen.add(key);result.push(tag);}}
  ensure(result.length<=12,'每篇最多添加 12 个标签');return result;
 }
+const DEFAULT_KNOWLEDGE_RATING=2.5;
+function fillMissingRatings(knowledge){
+ if(!Array.isArray(knowledge))return;
+ for(const note of knowledge){
+  if(note&&typeof note==='object'&&!Object.hasOwn(note,'rating'))note.rating=DEFAULT_KNOWLEDGE_RATING;
+ }
+}
 function validRating(value){return typeof value==='number'&&value>=0.5&&value<=5&&Number.isInteger(value*2);}
 function knowledgeValid(k){
  ensure(k&&typeof k==='object'&&!Array.isArray(k)&&uuid(k.id),'记背条目格式不正确');
@@ -43,7 +50,7 @@ function knowledgeValid(k){
  ensure(typeof k.content==='string'&&[...k.content].length<=50000,'记背正文不能超过 50,000 个字符');
  ensure(typeof k.pinned==='boolean','置顶状态不正确');
  ensure(!Object.hasOwn(k,'toc')||typeof k.toc==='boolean','目录开关格式不正确');
- ensure(!Object.hasOwn(k,'rating')||validRating(k.rating),'熟练度需为 0.5 至 5 星，以半星为单位');
+ ensure(validRating(k.rating),'熟练度需为 0.5 至 5 星，以半星为单位');
  ensure(JSON.stringify(normalizeTags(k.tags))===JSON.stringify(k.tags),'标签格式不正确或重复');
  ensure(instant(k.createdAt)&&instant(k.updatedAt),'记背时间格式不正确');
 }
@@ -66,6 +73,7 @@ function stateValid(state){
 function validateBackup(input){
  ensure(input&&[1,2,3,4,5,6].includes(input.schemaVersion),'不支持此备份版本');
  const backup=clone(input);if(backup.schemaVersion===1)backup.knowledge=[];if(backup.schemaVersion<3&&Array.isArray(backup.knowledge))for(const k of backup.knowledge)if(k&&!Object.hasOwn(k,'tags'))k.tags=[];
+ fillMissingRatings(backup.knowledge);
  if(backup.schemaVersion<5){backup.projects=[];backup.stages=[];if(Array.isArray(backup.tasks))for(const task of backup.tasks){if(task&&typeof task==='object'){task.projectId=null;task.stageId=null;}}}
  if(backup.schemaVersion<6&&Array.isArray(backup.tasks))for(const task of backup.tasks)if(task&&typeof task==='object')task.plannedEndDate=task.plannedDate;
  stateValid(backup);require('./media.cjs').validateAttachments(backup);return backup;
@@ -73,6 +81,7 @@ function validateBackup(input){
 function normalizeStateSnapshot(input,version=0){
  ensure(Number.isInteger(version)&&version>=0&&version<=3,'数据来自更高版本，请使用新版程序打开');const state=clone(input);ensure(state&&typeof state==='object'&&!Array.isArray(state),'数据格式不正确');
  if(!Object.hasOwn(state,'knowledge'))state.knowledge=[];
+ fillMissingRatings(state.knowledge);
  if(Array.isArray(state.knowledge))for(const k of state.knowledge)if(k&&!Object.hasOwn(k,'tags'))k.tags=[];
  if(version<2&&!Object.hasOwn(state,'projects')&&!Object.hasOwn(state,'stages')){state.projects=[];state.stages=[];}
  if(version<2&&Array.isArray(state.tasks))for(const task of state.tasks)if(task&&typeof task==='object'){if(!Object.hasOwn(task,'projectId'))task.projectId=null;if(!Object.hasOwn(task,'stageId'))task.stageId=null;}
@@ -104,7 +113,7 @@ class Store{
   try{this.db.exec('BEGIN IMMEDIATE');if(initialize)this.db.exec('CREATE TABLE IF NOT EXISTS planner_state (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)');this.db.prepare('INSERT INTO planner_state(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(JSON.stringify(next));if(initialize)this.db.exec('PRAGMA user_version=3');this.db.exec('COMMIT');}catch(error){try{this.db.exec('ROLLBACK');}catch{}throw new Error('保存失败，请检查磁盘空间和数据目录权限后重试。',{cause:error});}
   trackRevisions(this,this.state,next);this.state=next;return clone(result);
  }
- addKnowledge(input){return this.mutate(s=>{ensure(input&&typeof input==='object','记背内容格式不正确');const now=new Date().toISOString();const k={id:randomUUID(),title:typeof input.title==='string'?input.title.trim():input.title,content:input.content===undefined?'':input.content,pinned:input.pinned===undefined?false:input.pinned,toc:input.toc===undefined?false:input.toc,tags:normalizeTags(input.tags===undefined?[]:input.tags),createdAt:now,updatedAt:now};knowledgeValid(k);s.knowledge.push(k);return k;});}
+ addKnowledge(input){return this.mutate(s=>{ensure(input&&typeof input==='object','记背内容格式不正确');const now=new Date().toISOString();const k={id:randomUUID(),title:typeof input.title==='string'?input.title.trim():input.title,content:input.content===undefined?'':input.content,pinned:input.pinned===undefined?false:input.pinned,rating:DEFAULT_KNOWLEDGE_RATING,toc:input.toc===undefined?false:input.toc,tags:normalizeTags(input.tags===undefined?[]:input.tags),createdAt:now,updatedAt:now};knowledgeValid(k);s.knowledge.push(k);return k;});}
  updateKnowledge(id,patch){return this.mutate(s=>{const k=s.knowledge.find(k=>k.id===id);ensure(k,'记背条目不存在，请刷新列表');ensure(patch&&typeof patch==='object'&&!Array.isArray(patch),'记背修改格式不正确');for(const key of Object.keys(patch)){ensure(['title','content','pinned','tags','toc'].includes(key),'不支持修改此记背字段');k[key]=key==='tags'?normalizeTags(patch[key]):key==='title'&&typeof patch[key]==='string'?patch[key].trim():patch[key];}k.updatedAt=new Date().toISOString();return k;});}
  rateKnowledge(id,rating){
   return this.mutate(s=>{
