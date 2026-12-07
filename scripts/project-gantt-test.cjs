@@ -11,7 +11,7 @@ const stage=store.addStage({projectId:project.id,title:'基础学习',startDate:
 store.addStage({projectId:project.id,title:'整理与复盘'});
 const task=store.addTask({title:'写三个字典练习',projectId:project.id,stageId:stage.id,plannedDate:date()});
 const inbox=store.addTask({title:'整理函数笔记',projectId:project.id,stageId:stage.id});
-store.addTask({title:'阶段外的预习任务',projectId:project.id,stageId:stage.id,plannedDate:date(-5)});
+const urgent=store.addTask({title:'阶段外的预习任务',projectId:project.id,stageId:stage.id,plannedDate:date(-5),priority:'urgent'});
 const free=store.addTask({title:'原有独立任务'});
 const actions={snapshot:()=>({...store.snapshot(),version:'0.5.5',session}), 'session:restored':()=>{session=null;},'test:poll':()=>store.pollReminders(Date.now()+120000),
  add:x=>store.addTask(x),update:x=>store.updateTask(x.id,x.patch),delete:x=>{store.deleteTask(x.id);return true;},schedule:x=>store.scheduleTasks(x.ids,x.date),undoSchedule:x=>store.undoSchedule(x),focus:x=>store.toggleFocus(x.id,x.replaceId),
@@ -33,6 +33,20 @@ async function noOverflow(label){const measure=await page.evaluate(()=>({page:do
  await page.locator(`[data-task="${task.id}"] [data-complete]`).click();await page.waitForFunction(id=>document.querySelector(`[data-task="${id}"]`)?.classList.contains('is-done'),task.id);
  assert.equal(store.snapshot().tasks.find(t=>t.id===task.id).status,'done');
  await projectPage();assert.equal(await page.locator(`[data-task-id="${task.id}"]`).count(),1);checks.push('今日完成与项目共享同一任务 ID');
+ const rows=page.locator('.project-gantt [data-task-id]');
+ const rowOrder=()=>rows.evaluateAll(items=>items.map(row=>row.dataset.taskId));
+ const taskRow=rows.locator(`[data-complete="${task.id}"]`);
+ const bar=page.locator(`[data-task-id="${task.id}"] [data-task-bar="${task.id}"]`);
+ assert.deepEqual(await rowOrder(),[task.id,urgent.id,inbox.id]);
+ assert(await bar.evaluate(el=>el.classList.contains('is-done')));
+ await taskRow.click();
+ await page.waitForSelector(`[data-complete="${task.id}"][aria-pressed="false"]`);
+ assert.deepEqual(await rowOrder(),[urgent.id,task.id,inbox.id]);
+ assert.equal(await bar.evaluate(el=>el.classList.contains('is-done')),false);
+ await taskRow.click();
+ await page.waitForSelector(`[data-complete="${task.id}"][aria-pressed="true"]`);
+ assert.deepEqual(await rowOrder(),[task.id,urgent.id,inbox.id]);
+ checks.push('排期表已完成在上，勾选和取消时任务与日期条同排，组内保留优先级和创建顺序');
  await nav('inbox');assert(await page.locator(`[data-task="${inbox.id}"]`).isVisible());assert(await page.locator(`[data-task="${free.id}"]`).isVisible());
  await page.locator(`[data-detail="${free.id}"]`).click();await page.locator('#detail [name=projectId]').selectOption(project.id);await page.locator('#detail [name=stageId]').selectOption(stage.id);await page.locator('#detail [type=submit]').click();
  await page.waitForFunction(()=>document.querySelector('#toast')?.textContent.includes('修改已保存'));assert.equal(store.snapshot().tasks.find(t=>t.id===free.id).stageId,stage.id);assert.equal(store.snapshot().tasks.length,4);

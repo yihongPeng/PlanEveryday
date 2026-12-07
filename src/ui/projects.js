@@ -33,7 +33,14 @@
  function progress(list){return list.length?`已完成 ${list.filter(t=>t.status==='done').length}/${list.length} 项任务`:'尚无任务';}
  function range(list,phases){const dates=[...list.flatMap(t=>[t.plannedDate,taskEnd(t)]),...phases.flatMap(s=>[s.startDate,s.endDate])].filter(Boolean).sort();return dates.length?{start:dates[0],end:dates.at(-1)}:null;}
  function stageOptions(selected='',includeAll=false){return `${includeAll?'<option value="all">全部阶段</option>':''}<option value="" ${selected===''?'selected':''}>未分阶段</option>${projectStages().map(s=>`<option value="${esc(s.id)}" ${selected===s.id?'selected':''}>${esc(s.title)}</option>`).join('')}`;}
- function shownTasks(list){const s=session(),q=(s.query||'').trim().toLocaleLowerCase();return list.filter(t=>(!q||(t.title+' '+(t.notes||'')).toLocaleLowerCase().includes(q))&&(s.status==='all'||t.status===s.status)&&(s.priority==='all'||t.priority===s.priority)).sort((a,b)=>Number(a.status==='done')-Number(b.status==='done')||({urgent:2,important:1,normal:0}[b.priority]||0)-({urgent:2,important:1,normal:0}[a.priority]||0)||a.createdAt.localeCompare(b.createdAt));}
+ const priorityRank={urgent:2,important:1,normal:0};
+ function shownTasks(list){
+  const s=session(),q=(s.query||'').trim().toLocaleLowerCase();
+  return list.filter(t=>(!q||(t.title+' '+(t.notes||'')).toLocaleLowerCase().includes(q))&&(s.status==='all'||t.status===s.status)&&(s.priority==='all'||t.priority===s.priority))
+   .sort((a,b)=>Number(b.status==='done')-Number(a.status==='done')
+    ||(priorityRank[b.priority]||0)-(priorityRank[a.priority]||0)
+    ||a.createdAt.localeCompare(b.createdAt));
+ }
  function filtered(){const s=session();return !!s.query||s.status!=='all'||s.priority!=='all';}
  function focus(id){context?.container.querySelector('#'+id)?.focus({preventScroll:true});}
  function renderList(){
