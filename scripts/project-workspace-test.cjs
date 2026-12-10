@@ -98,5 +98,37 @@ async function visibleGanttChecks(width,height,suffix=''){await page.setViewport
  await page.locator('#detail-form [type=submit]').click();await tick();assert.equal(store.snapshot().tasks.find(t=>t.id===created.id).notes,'通过卡片补充的笔记');
  await page.locator('#detail-close').click();await tick();assert.equal(await page.evaluate(()=>document.activeElement.dataset.detail),created.id);
  checks.push('阶段和任务原位录入、中文选词、改名与放弃、当日排期、单元格编辑、真实指针拉伸、详情保存及返回焦点');
+ const longTask=store.addTask({title:'Data representation and pointers',projectId:other.id,stageId:phase.id,plannedDate:localDay()});
+ await page.setViewportSize({width:760,height:680});await page.evaluate(()=>refresh());await tick();
+ const divider=page.getByRole('separator',{name:'调整阶段和任务列宽'});
+ const titleField=page.locator('#sheet-name-'+longTask.id);
+ const nameWidth=()=>page.locator('.gantt-name-heading').evaluate(el=>el.getBoundingClientRect().width);
+ const labelFits=()=>titleField.evaluate(el=>el.scrollWidth<=el.clientWidth);
+ const defaultWidth=await nameWidth(),tasksBeforeResize=store.snapshot().tasks;
+ assert.equal(await labelFits(),false);
+ async function dragDivider(delta,cancel=false){
+  const rect=await divider.boundingBox(),x=rect.x+rect.width/2,y=rect.y+Math.min(rect.height/2,96);
+  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+delta,y,{steps:6});
+  if(cancel)await page.keyboard.press('Escape');
+  await page.mouse.up();await tick();
+ }
+ await dragDivider(164);const preferredWidth=await nameWidth();
+ assert.equal(preferredWidth,defaultWidth+164);assert(await labelFits());
+ await page.locator('.gantt-viewport').evaluate(el=>{el.scrollLeft=160;el.scrollTop=50;});await tick();
+ const widths=await page.locator('.gantt-row .gantt-name').evaluateAll(cells=>cells.map(el=>el.getBoundingClientRect().width));
+ assert(widths.every(w=>w===preferredWidth));
+ await dragDivider(-48,true);assert.equal(await nameWidth(),preferredWidth);
+ await dragDivider(-48);assert.equal(await nameWidth(),preferredWidth-48);
+ await divider.press('ArrowRight');const savedWidth=preferredWidth-32;assert.equal(await nameWidth(),savedWidth);
+ await page.setViewportSize({width:360,height:480});await tick();
+ assert(await nameWidth()<=await page.locator('.gantt-viewport').evaluate(el=>el.clientWidth-64));
+ await page.setViewportSize({width:760,height:680});await tick();assert.equal(await nameWidth(),savedWidth);
+ await navigate(project.id);assert.equal(await nameWidth(),defaultWidth);
+ await navigate(other.id);assert.equal(await nameWidth(),savedWidth);
+ await page.evaluate(()=>sessionStorage.clear());await page.reload();await navigate(other.id);
+ assert.equal(await nameWidth(),savedWidth);
+ await divider.dblclick();assert.equal(await nameWidth(),defaultWidth);
+ assert.deepEqual(store.snapshot().tasks,tasksBeforeResize);
+ checks.push('任务列整条边界可拖宽读全长标题、拖窄或取消，横向滚动时各行对齐，窄窗保留日期格并按项目记住宽度');
  assert.deepEqual(errors,[]);fs.writeFileSync(path.join(out,'report.json'),JSON.stringify({passed:true,mode:'Headless Chromium + full real UI and isolated Store; no desktop control',data,checks},null,2));console.log(checks.map(x=>'PASS '+x).join('\n'));
  }finally{await browser?.close();store.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

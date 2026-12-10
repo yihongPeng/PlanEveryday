@@ -120,7 +120,14 @@
   .gantt-feedback { max-height: 38px; overflow: auto; }
 }
 @media (prefers-reduced-motion: reduce) { .project-gantt * { scroll-behavior: auto !important; transition: none !important; } }
-.editable-sheet { --gantt-name-width: 396px; --gantt-row-height: 43px; --gantt-phase: #f0f4ef; }
+.editable-sheet { --sheet-default-width: 396px; --sheet-min-width: 268px; --gantt-name-width: var(--sheet-default-width); --gantt-row-height: 43px; --gantt-phase: #f0f4ef; }
+.gantt-split-pane { display:flex; position:relative; flex:1; min-height:120px; min-width:0; }
+.gantt-name-divider { position:absolute; z-index:8; top:1px; bottom:10px; left:calc(var(--gantt-name-width) + 1px); width:10px; transform:translateX(-50%); cursor:col-resize; touch-action:none; user-select:none; }
+.gantt-name-divider::before,.gantt-name-divider::after { content:""; position:absolute; left:50%; transform:translateX(-50%); border-radius:2px; }
+.gantt-name-divider::before { top:0; bottom:0; width:2px; }
+.gantt-name-divider::after { top:16px; height:18px; width:3px; background:#aabbaa; }
+.gantt-name-divider:is(:hover,:focus-visible,.is-resizing)::before { background:var(--gantt-moss); }
+.gantt-name-divider:focus-visible { outline:2px solid var(--gantt-moss); outline-offset:-2px; }
 .editable-sheet .gantt-name { padding: 0 0 0 8px; gap: 2px; }
 .editable-sheet .gantt-name-heading>span:first-child { flex: 1; }
 .sheet-name,.sheet-entry { flex:1; min-width:0; width:0; border:1px solid transparent; border-radius:4px; background:transparent; color:inherit; padding:4px; height:32px; font:inherit; text-overflow:ellipsis; }
@@ -139,5 +146,5 @@
 .sheet-check { flex:none; width:14px; accent-color:#356247; }
 .sheet-error { color:#923f32; font-size:12px; margin:2px 0; }.sheet-error:empty {display:none}
 .sheet-tools {display:flex;gap:8px;align-items:center}.sheet-tools button,.project-viewbar>button{min-height:32px;white-space:nowrap}
-@media (max-width:900px){.editable-sheet {--gantt-name-width:180px}.editable-sheet .sheet-date{display:none}.editable-sheet .sheet-detail{opacity:1}.editable-sheet .gantt-task-row .gantt-name{padding-left:5px}}
-@media (max-width:540px){.editable-sheet{--gantt-name-width:150px}.project-viewbar .gantt-caption,.project-viewbar .gantt-density{display:none}.project-viewbar{gap:2px}.project-viewbar>button{padding:3px 5px}}
+@media (max-width:900px){.editable-sheet {--sheet-default-width:180px;--sheet-min-width:132px}.editable-sheet .sheet-date{display:none}.editable-sheet .sheet-detail{opacity:1}.editable-sheet .gantt-task-row .gantt-name{padding-left:5px}}
+@media (max-width:540px){.editable-sheet{--sheet-default-width:150px}.project-viewbar .gantt-caption,.project-viewbar .gantt-density{display:none}.project-viewbar{gap:2px}.project-viewbar>button{padding:3px 5px}}

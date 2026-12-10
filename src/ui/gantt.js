@@ -27,6 +27,99 @@
   const expected = task => ({ plannedDate: task.plannedDate ?? null,
     plannedEndDate: task.plannedEndDate || task.plannedDate || null, updatedAt: task.updatedAt });
 
+  function attachNameDivider(root, viewport, projectId, session, notify) {
+    const pane = node('div', 'gantt-split-pane');
+    viewport.replaceWith(pane);
+    const handle = node('div', 'gantt-name-divider');
+    handle.id = 'gantt-name-divider';
+    handle.tabIndex = 0;
+    handle.title = '左右拖动调整任务列宽，双击恢复默认';
+    handle.setAttribute('role', 'separator');
+    handle.setAttribute('aria-label', '调整阶段和任务列宽');
+    handle.setAttribute('aria-orientation', 'vertical');
+    viewport.id = 'gantt-grid-viewport';
+    handle.setAttribute('aria-controls', viewport.id);
+    pane.append(handle, viewport);
+
+    const key = 'planner.gantt.nameWidth.' + projectId;
+    let preferred = session.nameWidth;
+    try {
+      const saved = Number(localStorage.getItem(key));
+      if (Number.isFinite(saved) && saved > 0) preferred = saved;
+    } catch { /* The current session also keeps the preference. */ }
+    let width, min, max, defaultWidth, drag = null;
+    function show(value) {
+      width = clamp(Math.round(value), min, max);
+      root.style.setProperty('--gantt-name-width', width + 'px');
+      handle.setAttribute('aria-valuenow', String(width));
+      handle.setAttribute('aria-valuetext', width + ' 像素');
+    }
+    function measure() {
+      const style = getComputedStyle(root);
+      defaultWidth = parseFloat(style.getPropertyValue('--sheet-default-width'));
+      max = Math.max(1, viewport.clientWidth - 64);
+      min = Math.min(max, parseFloat(style.getPropertyValue('--sheet-min-width')));
+      handle.setAttribute('aria-valuemin', String(min));
+      handle.setAttribute('aria-valuemax', String(max));
+      show(drag ? width : Number.isFinite(preferred) ? preferred : defaultWidth);
+    }
+    function remember(value) {
+      preferred = value;
+      if (value === undefined) delete session.nameWidth;
+      else session.nameWidth = value;
+      try {
+        if (value === undefined) localStorage.removeItem(key);
+        else localStorage.setItem(key, String(value));
+      } catch { /* Session persistence remains available. */ }
+      notify();
+    }
+    function endDrag(commit = false) {
+      if (!drag) return;
+      const { id, startWidth } = drag;
+      drag = null;
+      handle.classList.remove('is-resizing');
+      if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
+      if (commit && width !== startWidth) remember(width);
+      measure();
+    }
+    handle.onpointerdown = event => {
+      if (!event.isPrimary || event.button !== 0 || drag) return;
+      event.preventDefault();
+      drag = { id: event.pointerId, x: event.clientX, startWidth: width };
+      handle.setPointerCapture(event.pointerId);
+      handle.classList.add('is-resizing');
+    };
+    handle.onpointermove = event => {
+      if (drag?.id === event.pointerId) show(drag.startWidth + event.clientX - drag.x);
+    };
+    handle.onpointerup = event => {
+      if (drag?.id !== event.pointerId) return;
+      show(drag.startWidth + event.clientX - drag.x);
+      endDrag(true);
+    };
+    handle.onpointercancel = handle.onlostpointercapture = event => {
+      if (drag?.id === event.pointerId) endDrag();
+    };
+    handle.onkeydown = event => {
+      const next = { ArrowLeft: width - 16, ArrowRight: width + 16, Home: min, End: max }[event.key];
+      if (next === undefined || drag) return;
+      event.preventDefault();
+      show(next); remember(width);
+    };
+    handle.ondblclick = () => { remember(undefined); measure(); };
+    const cancel = () => endDrag();
+    const escape = event => { if (drag && event.key === 'Escape') { event.preventDefault(); endDrag(); } };
+    const observer = new ResizeObserver(measure);
+    measure(); observer.observe(viewport);
+    window.addEventListener('blur', cancel);
+    document.addEventListener('keydown', escape);
+    return () => {
+      observer.disconnect(); endDrag();
+      window.removeEventListener('blur', cancel);
+      document.removeEventListener('keydown', escape);
+    };
+  }
+
   function render({ container, toolbarContainer, project, stages = [], tasks = [], session = {}, sheet, onTask = () => {},
     onStage = () => {}, onSchedule = async () => {}, onTaskSchedule = async () => {}, onSessionChange = () => {} }) {
     if (!container || !project) return () => {};
@@ -51,6 +144,7 @@
     const paged = domainEnd - domainStart + 1 > MAX_DAYS;
     let viewport, inspector, feedback, live, toolbar, currentStart, currentEnd, dayWidth;
     let drag = null, frame = 0, stopped = false, saving = false, suppressClick = false;
+    let removeDivider;
     const root = node('section', 'project-gantt'); root.setAttribute('aria-label', `${project.title}的每日甘特图`);
     root.classList.toggle('editable-sheet',!!sheet);
     container.replaceChildren(root);
@@ -363,6 +457,7 @@
       dates.append(months, days); header.append(name, dates); rows.append(header);
     }
     function draw() {
+      removeDivider?.();
       cancelDrag(); const top = Number(session.scrollTop) || 0;
       let left = Number(session.scrollLeft) || 0;
       root.replaceChildren();
@@ -404,6 +499,7 @@
       if(sheet)rows.append(addRow('stage',''));
       else if (!phases.length && !entries.length) { const empty = row('empty'); empty.name.textContent = '尚无阶段或任务'; rows.append(empty.row); }
       viewport.append(rows); root.append(viewport);
+      if (sheet) removeDivider = attachNameDivider(root, viewport, project.id, session, notify);
       inspector = node('form', 'gantt-inspector'); inspector.setAttribute('aria-label', '所选任务日期'); root.append(inspector);
       feedback = node('p', 'gantt-feedback'); feedback.setAttribute('role', 'status'); feedback.hidden = true;
       live = node('p', 'gantt-live'); live.setAttribute('aria-live', 'polite'); root.append(feedback, live);
@@ -419,6 +515,7 @@
     document.addEventListener('keydown', keydown); document.addEventListener('visibilitychange', visibility); window.addEventListener('blur', blur);
     draw();
     return () => {
+      removeDivider?.();
       saveScroll(); cancelDrag(); stopped = true;
       if (toolbarContainer?.contains(toolbar)) toolbar.remove();
       document.removeEventListener('keydown', keydown); document.removeEventListener('visibilitychange', visibility); window.removeEventListener('blur', blur);
